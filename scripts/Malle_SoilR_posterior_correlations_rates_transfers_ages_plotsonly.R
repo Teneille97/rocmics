@@ -24,7 +24,7 @@ suppressPackageStartupMessages({
 })
 
 # -----------------------------------------------------------------------------
-# 0. Load existing statistical results
+# 0. Load existing statistical results & font scale settings
 # -----------------------------------------------------------------------------
 
 out_dir <- here::here(
@@ -67,6 +67,12 @@ soilR_outcomes <- c(
   "MAOM_age",
   "system_transit_time"
 )
+
+# Adjust these multipliers if you want text even larger or slightly tighter
+heatmap_base_size <- 15
+heatmap_label_size <- 4.5
+transit_base_size <- 15
+transit_point_size <- 4.5
 
 message("Existing statistical results successfully loaded.")
 
@@ -145,12 +151,12 @@ plot_heatmap <- function(
   ) +
     geom_tile(
       colour = "white",
-      linewidth = 0.25
+      linewidth = 0.3
     ) +
     geom_text(
       aes(label = rho_label),
       colour = "black",
-      size = 2.7,
+      size = heatmap_label_size,
       fontface = "bold"
     ) +
     scale_fill_gradient2(
@@ -185,26 +191,50 @@ plot_heatmap <- function(
         "but do not increase the number of independent treatments."
       )
     ) +
-    theme_bw(base_size = 10) +
+    theme_bw(base_size = heatmap_base_size) +
     theme(
       plot.title = element_text(
         face = "bold",
-        colour = "black"
+        size = rel(1.3),
+        colour = "black",
+        margin = margin(b = 6)
       ),
       plot.subtitle = element_text(
-        colour = "black"
+        size = rel(1.0),
+        colour = "black",
+        margin = margin(b = 10)
+      ),
+      plot.caption = element_text(
+        size = rel(0.9),
+        colour = "black",
+        margin = margin(t = 10)
       ),
       axis.text.x = element_text(
+        size = rel(0.95),
         colour = "black",
         angle = 45,
         hjust = 1
       ),
       axis.text.y = element_text(
+        size = rel(1.0),
         colour = "black"
       ),
       axis.title = element_text(
+        size = rel(1.1),
+        face = "bold",
         colour = "black"
       ),
+      axis.title.x = element_text(margin = margin(t = 8)),
+      legend.title = element_text(
+        size = rel(1.0),
+        face = "bold",
+        colour = "black"
+      ),
+      legend.text = element_text(
+        size = rel(0.95),
+        colour = "black"
+      ),
+      legend.key.height = unit(1.2, "cm"),
       panel.background = element_rect(
         fill = "white",
         colour = NA
@@ -217,13 +247,13 @@ plot_heatmap <- function(
     )
   
   width <- max(
-    12,
-    min(24, 0.28 * length(valid_predictors) + 5)
+    14,
+    min(28, 0.36 * length(valid_predictors) + 6)
   )
   
   height <- max(
-    5.5,
-    0.48 * length(outcome_subset) + 2.5
+    7,
+    0.72 * length(outcome_subset) + 3.5
   )
   
   ggsave(
@@ -314,23 +344,26 @@ if (nrow(system_transit_plot_data) > 0) {
       y = correlation_median
     )
   ) +
-    geom_point(size = 3) +
+    geom_point(size = transit_point_size) +
     geom_errorbar(
       aes(
         ymin = correlation_q025,
         ymax = correlation_q975
       ),
-      width = 0.2
+      width = 0.25,
+      linewidth = 0.8
     ) +
     geom_hline(
       yintercept = 0,
       linetype = "dashed",
-      colour = "grey40"
+      colour = "grey40",
+      linewidth = 0.7
     ) +
     geom_hline(
       yintercept = c(-0.5, 0.5),
       linetype = "dotted",
-      colour = "grey50"
+      colour = "grey50",
+      linewidth = 0.7
     ) +
     coord_flip() +
     scale_y_continuous(
@@ -351,7 +384,7 @@ if (nrow(system_transit_plot_data) > 0) {
         "they are not significance intervals."
       )
     ) +
-    theme_bw(base_size = 11) +
+    theme_bw(base_size = transit_base_size) +
     theme(
       plot.background = element_rect(
         fill = "white",
@@ -363,26 +396,35 @@ if (nrow(system_transit_plot_data) > 0) {
       ),
       panel.grid.minor = element_blank(),
       axis.text = element_text(
+        size = rel(0.95),
         colour = "black"
       ),
       axis.title = element_text(
-        colour = "black"
-      ),
-      plot.title = element_text(
+        size = rel(1.1),
         face = "bold",
         colour = "black"
       ),
+      plot.title = element_text(
+        size = rel(1.3),
+        face = "bold",
+        colour = "black",
+        margin = margin(b = 6)
+      ),
       plot.subtitle = element_text(
-        colour = "black"
+        size = rel(1.0),
+        colour = "black",
+        margin = margin(b = 10)
       ),
       plot.caption = element_text(
-        colour = "black"
+        size = rel(0.9),
+        colour = "black",
+        margin = margin(t = 10)
       )
     )
   
   transit_height <- max(
-    5,
-    0.35 * nrow(system_transit_plot_data) + 2
+    6.5,
+    0.48 * nrow(system_transit_plot_data) + 2.8
   )
   
   ggsave(
@@ -391,7 +433,7 @@ if (nrow(system_transit_plot_data) > 0) {
       "system_transit_time_spearman_absrho_le_0.5.png"
     ),
     p_system_transit_weak,
-    width = 10,
+    width = 12,
     height = transit_height,
     dpi = 300,
     bg = "white"
@@ -403,7 +445,7 @@ if (nrow(system_transit_plot_data) > 0) {
       "system_transit_time_spearman_absrho_le_0.5.pdf"
     ),
     p_system_transit_weak,
-    width = 10,
+    width = 12,
     height = transit_height,
     bg = "white"
   )
@@ -481,12 +523,12 @@ if (nrow(soilR_heatmap_data) > 0) {
   ) +
     geom_tile(
       colour = "white",
-      linewidth = 0.25
+      linewidth = 0.3
     ) +
     geom_text(
       aes(label = rho_label),
       colour = "black",
-      size = 2.8,
+      size = heatmap_label_size,
       fontface = "bold"
     ) +
     scale_fill_gradient2(
@@ -508,7 +550,7 @@ if (nrow(soilR_heatmap_data) > 0) {
       x = "Geochemical predictor",
       y = NULL
     ) +
-    theme_bw(base_size = 10) +
+    theme_bw(base_size = heatmap_base_size) +
     theme(
       plot.background = element_rect(
         fill = "white",
@@ -520,29 +562,41 @@ if (nrow(soilR_heatmap_data) > 0) {
       ),
       panel.grid = element_blank(),
       axis.text = element_text(
+        size = rel(0.95),
         colour = "black"
       ),
       axis.title = element_text(
+        size = rel(1.1),
+        face = "bold",
         colour = "black"
       ),
+      axis.title.x = element_text(margin = margin(t = 8)),
       axis.text.x = element_text(
         angle = 65,
         hjust = 1,
         vjust = 1
       ),
       plot.title = element_text(
+        size = rel(1.3),
         face = "bold",
-        colour = "black"
+        colour = "black",
+        margin = margin(b = 6)
       ),
       plot.subtitle = element_text(
-        colour = "black"
+        size = rel(1.0),
+        colour = "black",
+        margin = margin(b = 10)
       ),
       legend.text = element_text(
+        size = rel(0.95),
         colour = "black"
       ),
       legend.title = element_text(
+        size = rel(1.0),
+        face = "bold",
         colour = "black"
-      )
+      ),
+      legend.key.height = unit(1.2, "cm")
     )
   
   n_predictors <- length(
@@ -554,13 +608,13 @@ if (nrow(soilR_heatmap_data) > 0) {
   )
   
   width <- max(
-    12,
-    min(30, 0.35 * n_predictors + 5)
+    14,
+    min(34, 0.44 * n_predictors + 6)
   )
   
   height <- max(
-    9,
-    min(18, 0.35 * n_outcomes + 4)
+    10.5,
+    min(22, 0.65 * n_outcomes + 4.5)
   )
   
   ggsave(
@@ -689,12 +743,12 @@ if (nrow(soilR_heatmap_data_no_ftir) > 0) {
   ) +
     geom_tile(
       colour = "white",
-      linewidth = 0.25
+      linewidth = 0.3
     ) +
     geom_text(
       aes(label = rho_label),
       colour = "black",
-      size = 2.8,
+      size = heatmap_label_size,
       fontface = "bold"
     ) +
     scale_fill_gradient2(
@@ -716,7 +770,7 @@ if (nrow(soilR_heatmap_data_no_ftir) > 0) {
       x = "Geochemical predictor",
       y = NULL
     ) +
-    theme_bw(base_size = 10) +
+    theme_bw(base_size = heatmap_base_size) +
     theme(
       plot.background = element_rect(
         fill = "white",
@@ -728,29 +782,41 @@ if (nrow(soilR_heatmap_data_no_ftir) > 0) {
       ),
       panel.grid = element_blank(),
       axis.text = element_text(
+        size = rel(0.95),
         colour = "black"
       ),
       axis.title = element_text(
+        size = rel(1.1),
+        face = "bold",
         colour = "black"
       ),
+      axis.title.x = element_text(margin = margin(t = 8)),
       axis.text.x = element_text(
         angle = 65,
         hjust = 1,
         vjust = 1
       ),
       plot.title = element_text(
+        size = rel(1.3),
         face = "bold",
-        colour = "black"
+        colour = "black",
+        margin = margin(b = 6)
       ),
       plot.subtitle = element_text(
-        colour = "black"
+        size = rel(1.0),
+        colour = "black",
+        margin = margin(b = 10)
       ),
       legend.text = element_text(
+        size = rel(0.95),
         colour = "black"
       ),
       legend.title = element_text(
+        size = rel(1.0),
+        face = "bold",
         colour = "black"
-      )
+      ),
+      legend.key.height = unit(1.2, "cm")
     )
   
   n_predictors <- length(
@@ -762,13 +828,13 @@ if (nrow(soilR_heatmap_data_no_ftir) > 0) {
   )
   
   width <- max(
-    12,
-    min(30, 0.35 * n_predictors + 5)
+    14,
+    min(34, 0.44 * n_predictors + 6)
   )
   
   height <- max(
-    9,
-    min(18, 0.35 * n_outcomes + 4)
+    10.5,
+    min(22, 0.65 * n_outcomes + 4.5)
   )
   
   ggsave(

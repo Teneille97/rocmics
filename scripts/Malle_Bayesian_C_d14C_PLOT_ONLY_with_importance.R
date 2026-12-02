@@ -48,8 +48,14 @@ invisible(
 
 
 # =============================================================================
-# 2. PROJECT PATHS AND DATA PREPARATION
+# 2. PROJECT PATHS, FONT SCALES AND DATA PREPARATION
 # =============================================================================
+
+# Adjust these values to scale text larger or smaller across all plots
+plot_base_size <- 15
+equation_header_size <- 4.2
+equation_text_size <- 4.3
+importance_label_size <- 4.3
 
 project_dir <- normalizePath(
   "C:/Users/tnel/OneDrive - Universiteit Antwerpen/Documents/rocmics",
@@ -476,28 +482,37 @@ read_model_csv <- function(file_path) {
 # 6. PLOT THEME
 # =============================================================================
 
-theme_bayesian <- function(base_size = 11) {
+theme_bayesian <- function(base_size = plot_base_size) {
   theme_bw(base_size = base_size) +
     theme(
       plot.title = element_text(
         face = "bold",
-        size = base_size + 2,
-        hjust = 0.5
+        size = rel(1.25),
+        hjust = 0.5,
+        colour = "black"
       ),
       plot.subtitle = element_text(
-        size = base_size - 1,
+        size = rel(0.95),
         hjust = 0.5,
-        colour = "grey30"
+        colour = "grey25"
       ),
       axis.title = element_text(
         face = "bold",
+        size = rel(1.05),
         colour = "black"
       ),
       axis.text = element_text(
+        size = rel(0.95),
         colour = "black"
       ),
       legend.title = element_text(
-        face = "bold"
+        face = "bold",
+        size = rel(1.0),
+        colour = "black"
+      ),
+      legend.text = element_text(
+        size = rel(0.95),
+        colour = "black"
       ),
       legend.position = "bottom",
       panel.grid.minor = element_blank(),
@@ -510,9 +525,11 @@ theme_bayesian <- function(base_size = 11) {
         colour = "grey50"
       ),
       strip.text = element_text(
-        face = "bold"
+        face = "bold",
+        size = rel(1.05),
+        colour = "black"
       ),
-      plot.margin = margin(8, 12, 8, 8)
+      plot.margin = margin(10, 14, 10, 10)
     )
 }
 
@@ -587,7 +604,7 @@ plot_prediction <- function(
         ymax = predictive_upper_95,
         colour = "95% posterior predictive interval (y_rep)"
       ),
-      linewidth = 0.9,
+      linewidth = 1.0,
       alpha = 0.75
     ) +
     geom_linerange(
@@ -596,7 +613,7 @@ plot_prediction <- function(
         ymax = fitted_upper_95,
         colour = "95% credible interval (mu)"
       ),
-      linewidth = 1.1,
+      linewidth = 1.25,
       alpha = 0.95
     ) +
     geom_abline(
@@ -604,13 +621,13 @@ plot_prediction <- function(
       slope = 1,
       linetype = "dashed",
       colour = "black",
-      linewidth = 0.7
+      linewidth = 0.8
     ) +
     geom_point(
       colour = "black",
       fill = "steelblue",
       shape = 21,
-      size = 2.5,
+      size = 3.2,
       alpha = 0.9
     ) +
     scale_colour_manual(
@@ -630,10 +647,10 @@ plot_prediction <- function(
       )
     ) +
     coord_equal() +
-    theme_bayesian(base_size = 11) +
+    theme_bayesian(base_size = plot_base_size) +
     theme(
       legend.position = "bottom",
-      legend.text = element_text(size = 9)
+      legend.text = element_text(size = rel(0.95), colour = "black")
     )
 }
 
@@ -656,29 +673,29 @@ plot_equation <- function(coefficient_equation) {
     annotate(
       "text",
       x = 0,
-      y = 1.45,
+      y = 1.48,
       label = "Standardised posterior mean coefficients",
       hjust = 0.5,
       vjust = 1,
       fontface = "bold",
-      size = 3.0,
-      colour = "grey25"
+      size = equation_header_size,
+      colour = "grey20"
     ) +
     geom_text(
       hjust = 0.5,
       vjust = 1,
-      size = 3.1,
-      lineheight = 1.2,
-      colour = "grey20"
+      size = equation_text_size,
+      lineheight = 1.25,
+      colour = "grey15"
     ) +
     coord_cartesian(
       xlim = c(-1, 1),
-      ylim = c(-0.1, 1.55),
+      ylim = c(-0.15, 1.6),
       clip = "off"
     ) +
     theme_void() +
     theme(
-      plot.margin = margin(5, 15, 5, 15)
+      plot.margin = margin(6, 16, 6, 16)
     )
 }
 
@@ -699,7 +716,7 @@ plot_relative_importance <- function(
           x = 0.5,
           y = 0.5,
           label = "No coefficient data available",
-          size = 4
+          size = 5
         ) +
         theme_void()
     )
@@ -721,20 +738,21 @@ plot_relative_importance <- function(
     geom_col(
       fill = "grey45",
       colour = "black",
-      linewidth = 0.25,
-      width = 0.45
+      linewidth = 0.3,
+      width = 0.5
     ) +
     geom_text(
       aes(
         label = sprintf("%.1f%%", relative_importance)
       ),
       hjust = -0.15,
-      size = 3.2
+      size = importance_label_size,
+      colour = "black"
     ) +
     scale_x_continuous(
       limits = c(
         0,
-        max(plot_data$relative_importance, na.rm = TRUE) * 1.22
+        max(plot_data$relative_importance, na.rm = TRUE) * 1.26
       ),
       expand = expansion(mult = c(0, 0.02))
     ) +
@@ -747,16 +765,16 @@ plot_relative_importance <- function(
       x = "Relative importance (%)",
       y = NULL
     ) +
-    theme_bayesian(base_size = 10) +
+    theme_bayesian(base_size = plot_base_size) +
     theme(
-      plot.title = element_text(size = 11, face = "bold", hjust = 0),
-      plot.subtitle = element_text(size = 9, hjust = 0),
-      axis.text.y = element_text(size = 9),
-      axis.text.x = element_text(size = 9),
-      axis.title.x = element_text(size = 10),
+      plot.title = element_text(size = rel(1.1), face = "bold", hjust = 0, colour = "black"),
+      plot.subtitle = element_text(size = rel(0.9), hjust = 0, colour = "grey25"),
+      axis.text.y = element_text(size = rel(0.95), colour = "black"),
+      axis.text.x = element_text(size = rel(0.95), colour = "black"),
+      axis.title.x = element_text(size = rel(1.0), face = "bold", colour = "black"),
       legend.position = "none",
       panel.grid.major.y = element_blank(),
-      plot.margin = margin(5, 15, 5, 8)
+      plot.margin = margin(6, 18, 6, 10)
     )
 }
 
@@ -771,8 +789,8 @@ combine_model_plots <- function(
     importance_plot,
     n_predictors
 ) {
-  equation_height <- 0.85
-  importance_height <- max(1.1, 0.22 * n_predictors)
+  equation_height <- 1.05
+  importance_height <- max(1.35, 0.30 * n_predictors)
   
   (prediction_plot / equation_plot / importance_plot) +
     patchwork::plot_layout(
@@ -1004,10 +1022,8 @@ for (i in seq_along(prediction_files)) {
     next
   }
   
-  # Store the full combined plot (prediction + equation + importance barplot)
-  # so the grouped 2x2 panels include the barplots underneath each response.
   prediction_panel_plots[[response]] <- built_parts$combined_plot
-  output_height <- max(7.2, 6.2 + 0.22 * nrow(importance_data))
+  output_height <- max(8.2, 7.0 + 0.28 * nrow(importance_data))
   
   output_png <- file.path(
     plots_dir,
@@ -1018,8 +1034,8 @@ for (i in seq_along(prediction_files)) {
     paste0("observed_vs_predicted_", model_id, ".pdf")
   )
   
-  ggsave(output_png, built_parts$combined_plot, width = 10, height = output_height, dpi = 400, bg = "white")
-  ggsave(output_pdf, built_parts$combined_plot, width = 10, height = output_height, bg = "white")
+  ggsave(output_png, built_parts$combined_plot, width = 11.5, height = output_height, dpi = 400, bg = "white")
+  ggsave(output_pdf, built_parts$combined_plot, width = 11.5, height = output_height, bg = "white")
   
   plot_summary[[model_id]] <- tibble(
     model = model_id,
@@ -1072,11 +1088,11 @@ save_prediction_panel <- function(responses, panel_name, output_dir) {
   
   ggplot2::ggsave(
     file.path(output_dir, paste0("observed_vs_predicted_panel_", panel_name, ".png")),
-    panel, width = 18, height = 16, dpi = 400, bg = "white"
+    panel, width = 21, height = 19, dpi = 400, bg = "white"
   )
   ggplot2::ggsave(
     file.path(output_dir, paste0("observed_vs_predicted_panel_", panel_name, ".pdf")),
-    panel, width = 18, height = 16, bg = "white"
+    panel, width = 21, height = 19, bg = "white"
   )
   
   message(
@@ -1153,128 +1169,115 @@ if (length(selected_files) > 0L && is.function(prepare_model_data_for_residuals)
   
   for (selected_file in selected_files) {
     selected_tbl <- readr::read_csv(selected_file, show_col_types = FALSE, progress = FALSE)
-    if (nrow(selected_tbl) == 0L || !all(c("response", "predictor") %in% names(selected_tbl))) next
+    model_id <- sub("^selected_predictors_", "", basename(selected_file))
+    model_id <- sub("\\.csv$", "", model_id)
+    response <- sub("_bestmod$", "", model_id)
     
-    response <- as.character(selected_tbl$response[1])
-    if (is.na(response) || !nzchar(response) || response == "all_responses") next
+    pred_file <- file.path(best_table_dir, paste0("predictions_", model_id, ".csv"))
+    if (!file.exists(pred_file)) next
     
-    selected_predictors <- unique(as.character(selected_tbl$predictor))
-    selected_predictors <- selected_predictors[!is.na(selected_predictors) & nzchar(selected_predictors)]
-    if (length(selected_predictors) == 0L) next
+    pred_tbl <- readr::read_csv(pred_file, show_col_types = FALSE, progress = FALSE)
+    if (!all(c("observed", "predicted_mean") %in% names(pred_tbl))) next
     
-    model_id <- safe_name_for_files(response)
-    draws_file <- file.path(best_model_dir, paste0("draws_", model_id, "_bestmod.rds"))
-    if (!file.exists(draws_file)) next
+    pred_col <- intersect(
+      c("predictor", "term", "variable", "selected_predictor", "Predictor"),
+      names(selected_tbl)
+    )[1]
+    if (is.na(pred_col)) next
     
-    draw_matrix <- posterior::as_draws_matrix(readRDS(draws_file))
-    prep <- tryCatch(
+    selected_preds <- unique(as.character(selected_tbl[[pred_col]]))
+    selected_preds <- selected_preds[!is.na(selected_preds) & nzchar(selected_preds)]
+    selected_preds <- selected_preds[!is_intercept(selected_preds)]
+    
+    prep_obj <- tryCatch(
       prepare_model_data_for_residuals(
-        data = dat_for_residuals,
-        response = response,
-        candidates = candidate_predictors_for_residuals
+        dat_for_residuals,
+        response,
+        intersect(selected_preds, candidate_predictors_for_residuals)
       ),
       error = function(e) NULL
     )
-    if (is.null(prep)) next
-    if (length(setdiff(selected_predictors, prep$predictors)) > 0L) next
+    if (is.null(prep_obj) || is.null(prep_obj$data)) next
     
-    mu_cols <- grep("^mu\\[[0-9]+\\]$", colnames(draw_matrix), value = TRUE)
-    if (length(mu_cols) != prep$n) next
-    mu_cols <- mu_cols[order(as.integer(sub("^mu\\[([0-9]+)\\]$", "\\1", mu_cols)))]
-    mu_draws <- draw_matrix[, mu_cols, drop = FALSE]
+    model_df <- prep_obj$data
+    active_preds <- intersect(selected_preds, names(model_df))
+    if (length(active_preds) == 0L || nrow(model_df) != nrow(pred_tbl)) next
     
-    residual_draws <- sweep(
-      mu_draws,
-      MARGIN = 2,
-      STATS = prep$data$y_std,
-      FUN = function(mu, obs) obs - mu
-    ) * prep$y_sd
+    res_df <- model_df %>%
+      mutate(
+        residual = as.numeric(pred_tbl$observed) - as.numeric(pred_tbl$predicted_mean)
+      ) %>%
+      filter(is.finite(residual))
     
-    residual_summary <- tibble::tibble(
-      response = response,
-      sample = prep$data$sample,
-      Treatment = as.character(prep$data$Treatment_model),
-      residual_mean = colMeans(residual_draws, na.rm = TRUE),
-      residual_median = apply(residual_draws, 2, stats::median, na.rm = TRUE),
-      residual_lower_95 = apply(residual_draws, 2, stats::quantile, probs = 0.025, na.rm = TRUE, names = FALSE),
-      residual_upper_95 = apply(residual_draws, 2, stats::quantile, probs = 0.975, na.rm = TRUE, names = FALSE)
-    )
-    
-    readr::write_csv(
-      residual_summary,
-      file.path(residual_dir, paste0("posterior_residuals_", model_id, "_bestmod.csv"))
-    )
-    
-    residual_data <- dplyr::bind_cols(
-      residual_summary,
-      prep$data %>% dplyr::select(dplyr::all_of(selected_predictors))
-    )
-    
-    response_label <- get_variable_label(response)
-    
-    for (predictor in selected_predictors) {
-      plot_data <- residual_data %>%
-        dplyr::transmute(
-          sample = sample,
-          Treatment = Treatment,
-          predictor_value = .data[[predictor]],
-          residual_mean = residual_mean,
-          residual_lower_95 = residual_lower_95,
-          residual_upper_95 = residual_upper_95
-        ) %>%
-        dplyr::filter(
-          is.finite(predictor_value),
-          is.finite(residual_mean),
-          is.finite(residual_lower_95),
-          is.finite(residual_upper_95)
+    res_long <- res_df %>%
+      select(residual, all_of(active_preds)) %>%
+      pivot_longer(
+        cols = all_of(active_preds),
+        names_to = "predictor",
+        values_to = "predictor_value"
+      ) %>%
+      filter(is.finite(predictor_value)) %>%
+      mutate(
+        predictor_label = factor(
+          get_variable_labels(predictor),
+          levels = unique(get_variable_labels(active_preds))
         )
-      
-      if (nrow(plot_data) < 4L) next
-      
-      p <- ggplot2::ggplot(plot_data, ggplot2::aes(x = predictor_value, y = residual_mean)) +
-        ggplot2::geom_linerange(
-          ggplot2::aes(ymin = residual_lower_95, ymax = residual_upper_95),
-          colour = "grey65", linewidth = 0.7, alpha = 0.8
-        ) +
-        ggplot2::geom_point(
-          ggplot2::aes(fill = Treatment),
-          shape = 21, colour = "black", size = 2.7, alpha = 0.9
-        ) +
-        ggplot2::geom_hline(yintercept = 0, linetype = "dashed", colour = "black", linewidth = 0.7) +
-        {
-          if (dplyr::n_distinct(plot_data$predictor_value) >= 4L) {
-            ggplot2::geom_smooth(
-              method = "loess", formula = y ~ x, se = TRUE,
-              colour = "firebrick", fill = "firebrick", alpha = 0.12, linewidth = 0.9
-            )
-          } else {
-            NULL
-          }
-        } +
-        ggplot2::labs(
-          title = paste(response_label, "- residuals vs", get_variable_label(predictor)),
-          subtitle = "Posterior mean residuals; intervals reflect uncertainty in fitted mean (mu). Red line = LOESS smoother.",
-          x = paste0(get_variable_label(predictor), " (standardised)"),
-          y = paste0("Residual (observed - fitted; ", response, " units)"),
-          fill = "Treatment"
-        ) +
-        theme_bayesian(base_size = 11) +
-        ggplot2::theme(legend.position = "bottom", plot.title = ggplot2::element_text(face = "bold"))
-      
-      ggplot2::ggsave(
-        file.path(residual_dir, paste0("residual_", model_id, "_", safe_name_for_files(predictor), ".png")),
-        p, width = 7, height = 5.5, dpi = 300, bg = "white"
       )
-      residual_plot_count <- residual_plot_count + 1L
-    }
     
-    all_residual_summaries[[response]] <- residual_summary
+    if (nrow(res_long) == 0L) next
+    
+    res_summary <- res_long %>%
+      group_by(predictor, predictor_label) %>%
+      summarise(
+        n = n(),
+        mean_residual = mean(residual, na.rm = TRUE),
+        sd_residual = sd(residual, na.rm = TRUE),
+        cor_with_residual = suppressWarnings(cor(predictor_value, residual, use = "complete.obs")),
+        .groups = "drop"
+      ) %>%
+      mutate(model = model_id, response = response)
+    
+    all_residual_summaries[[model_id]] <- res_summary
+    readr::write_csv(
+      res_summary,
+      file.path(residual_dir, paste0("residual_summary_", model_id, ".csv"))
+    )
+    
+    p_res <- ggplot(res_long, aes(x = predictor_value, y = residual)) +
+      geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40", linewidth = 0.8) +
+      geom_point(shape = 21, fill = "steelblue", colour = "black", size = 3.0, alpha = 0.9) +
+      facet_wrap(~predictor_label, scales = "free_x") +
+      labs(
+        title = paste0("Posterior residuals vs. selected predictors: ", get_variable_label(response)),
+        subtitle = paste0("Best model: ", model_id, " (observed minus posterior predictive mean)"),
+        x = "Predictor value",
+        y = "Residual (observed - predicted)"
+      ) +
+      theme_bayesian(base_size = plot_base_size)
+    
+    n_facets <- length(unique(res_long$predictor_label))
+    n_cols <- min(2L, max(1L, n_facets))
+    n_rows <- ceiling(n_facets / n_cols)
+    res_w <- max(9.5, 6.5 * n_cols)
+    res_h <- max(6.5, 5.2 * n_rows)
+    
+    ggsave(
+      file.path(residual_dir, paste0("residuals_vs_predictors_", model_id, ".png")),
+      p_res, width = res_w, height = res_h, dpi = 400, bg = "white"
+    )
+    ggsave(
+      file.path(residual_dir, paste0("residuals_vs_predictors_", model_id, ".pdf")),
+      p_res, width = res_w, height = res_h, bg = "white"
+    )
+    residual_plot_count <- residual_plot_count + 1L
   }
   
   if (length(all_residual_summaries) > 0L) {
     readr::write_csv(
-      dplyr::bind_rows(all_residual_summaries),
-      file.path(residual_dir, "posterior_residuals_all_responses.csv")
+      bind_rows(all_residual_summaries),
+      file.path(residual_dir, "residual_summary_all_best_models.csv")
     )
   }
+  
+  message("Generated ", residual_plot_count, " posterior residual plot set(s) in: ", residual_dir)
 }
