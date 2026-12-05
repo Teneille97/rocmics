@@ -1,101 +1,115 @@
 
 # =============================================================================
-# MALLE ERW: SoilR posterior treatment distributions (plot-only)
+# POSTERIOR DENSITY PLOTS FOR BAYESIAN TREATMENT COMPARISONS
+# =============================================================================
+# Standalone plotting script. Does NOT fit or rerun any models.
 #
-# Reads the saved treatment-level SoilR posterior/persistence draws.
-# Does NOT refit MCMC models or recalculate SoilR ages/transit times.
+# Extracts mu[1:5] from saved CmdStan RDS files and soil_pH chain CSVs.
+# The extracted posterior draws are back-transformed from the standardised
+# response scale to the original measurement scale using the response-specific
+# mean and SD calculated from the exact observations used for model fitting.
 #
-# Figures:
-#   Figure 1: decomposition rates (kf, ki, ks) + transfer coefficients
-#             (alpha_fi, alpha_is)
-#   Figure 2: pool mean ages (fPOM, oPOM, MAOM) + all three system
-#             transit-time summaries (mean, median, 95th percentile)
+# The script:
+#   1. Reconstructs the original model datasets and scaling parameters.
+#   2. Extracts saved standardised posterior mu draws.
+#   3. Back-transforms all posterior draws to original measurement units.
+#   4. Validates extracted posterior means against Mean_original.
+#   5. Calculates treatment-versus-Control probabilities and Bayesian p-values.
+#   6. Generates response-group and composite density plots.
 #
-# Displays posterior distributions for Control and all four treatments.
-# Treatment-vs-Control probabilities are calculated by independently
-# sampling from the separately fitted treatment-level posterior distributions.
-# This is appropriate here because each treatment model was fitted separately;
-# the draws are not paired by MCMC iteration and are not plot replicates.
+# No models are refitted.
 #
-# pB = 1 - max[P(Treatment > Control), P(Treatment < Control)]
-# pB is a symmetric Bayesian directional-comparison measure, not a
-# frequentist p-value.
+# Confirmed parameter order:
+# mu[1] = Control; mu[2] = Lime; mu[3] = HB 50;
+# mu[4] = EG 50; mu[5] = BD 50.
+#
+# IMPORTANT:
+# The back-transformation uses the same treatment filtering and response-
+# specific complete-case procedure as the original model-fitting script.
 # =============================================================================
 
 
+# 1. PACKAGES -----------------------------------------------------------------
+
+required_packages <- c(
+  "cmdstanr", "posterior", "tidyverse", "ggtext", "here"
+)
+
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+
+if (length(missing_packages)) {
+  stop(
+    "Install these packages first: ",
+    paste(missing_packages, collapse = ", "),
+    ". Use install.packages() for CRAN packages and install cmdstanr as needed."
+  )
+}
+
 suppressPackageStartupMessages({
+  library(cmdstanr)
+  library(posterior)
   library(tidyverse)
+  library(ggtext)
   library(here)
-  library(patchwork)
 })
 
-set.seed(20261204)
 
+# 2. PATHS --------------------------------------------------------------------
 
-# -----------------------------------------------------------------------------
-# 1. Paths
-# -----------------------------------------------------------------------------
+project_dir <- here::here()
 
-input_dir <- here::here(
-  "outputs",
-  "Bayesian_SoilR_Treatment_Comparisons",
-  "posterior_draws"
+# If this script is not saved in the project root, specify the path manually:
+# project_dir <- "C:/Users/tnel/OneDrive - Universiteit Antwerpen/Documents/rocmics"
+
+model_output_dir <- file.path(
+  project_dir, "outputs", "Bayesian_treatment_comparisons"
 )
 
-rds_file <- file.path(
-  input_dir,
-  "SoilR_parameter_and_persistence_posterior_draws.rds"
+model_dir <- file.path(model_output_dir, "models")
+
+means_file <- file.path(
+  model_output_dir, "Bayesian_treatment_posterior_means.csv"
 )
 
-csv_file <- file.path(
-  input_dir,
-  "SoilR_parameter_and_persistence_posterior_draws.csv"
+# Original dataset used to calculate the response-specific scaling parameters.
+data_file <- file.path(
+  project_dir, "outputs", "integrated_geochemistry_for_bayesian.csv"
 )
 
-plots_dir <- here::here(
-  "outputs",
-  "final_plots_main",
-  "soilR_parameter_distributions"
+plots_dir <- file.path(
+  project_dir, "outputs", "final_plots_main", "treatment_distributions"
 )
 
-dir.create(plots_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(
+  plots_dir,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
 
-if (file.exists(rds_file)) {
-  persistence_draws <- readRDS(rds_file)
-} else if (file.exists(csv_file)) {
-  persistence_draws <- readr::read_csv(csv_file, show_col_types = FALSE)
-} else {
-  stop(
-    "Could not find the saved SoilR posterior draws. Expected either:\n",
-    rds_file, "\n or \n", csv_file,
-    "\nRun the SoilR treatment-comparison script first to generate them."
-  )
+if (!dir.exists(model_dir)) {
+  stop("Model directory not found: ", model_dir)
 }
 
-persistence_draws <- as_tibble(persistence_draws)
+if (!file.exists(means_file)) {
+  stop("Posterior means CSV not found: ", means_file)
+}
 
-required_columns <- c(
-  "Treatment", "kf", "ki", "ks", "alpha_fi", "alpha_is",
-  "fPOM_age", "oPOM_age", "MAOM_age",
-  "system_transit_time", "system_transit_time_median",
-  "system_transit_time_q95"
-)
-
-missing_columns <- setdiff(required_columns, names(persistence_draws))
-
-if (length(missing_columns)) {
-  stop(
-    "Missing required columns: ",
-    paste(missing_columns, collapse = ", ")
-  )
+if (!file.exists(data_file)) {
+  stop("Original model dataset not found: ", data_file)
 }
 
 
-# -----------------------------------------------------------------------------
-# 2. Labels, order, colours and response groupings
-# -----------------------------------------------------------------------------
+# 3. TREATMENT ORDER, COLOURS AND LABELS --------------------------------------
 
-treatment_order <- c("Control", "Lime", "HB 50", "EG 50", "BD 50")
+treatment_levels <- c(
+  "Control", "Lime", "HB 50", "EG 50", "BD 50"
+)
+
+contrast_levels <- c(
+  "Lime", "HB 50", "EG 50", "BD 50"
+)
 
 treatment_colours <- c(
   "Control" = "#777777",
@@ -108,359 +122,1098 @@ treatment_colours <- c(
 treatment_display <- c(
   "Control" = "Control",
   "Lime" = "Lime",
-  "HB 50" = "Hühnerberg",
-  "EG 50" = "Eifelgold",
-  "BD 50" = "Bolsdorfer"
+  "HB 50" = "Hühnerberg 50",
+  "EG 50" = "Eifelgold 50",
+  "BD 50" = "Bolsdorfer 50"
 )
 
-outcome_labels <- c(
-  kf = "fPOM decomposition rate, kf (yr\u207b\u00b9)",
-  ki = "oPOM decomposition rate, ki (yr\u207b\u00b9)",
-  ks = "MAOM decomposition rate, ks (yr\u207b\u00b9)",
-  alpha_fi = "fPOM \u2192 oPOM transfer coefficient, \u03b1fi",
-  alpha_is = "oPOM \u2192 MAOM transfer coefficient, \u03b1is",
-  fPOM_age = "fPOM mean age (years)",
-  oPOM_age = "oPOM mean age (years)",
-  MAOM_age = "MAOM mean age (years)",
-  system_transit_time = "Mean transit time (years)",
-  system_transit_time_median = "Median transit time (years)",
-  system_transit_time_q95 = "95th percentile transit time (years)"
+mu_treatment_map <- c(
+  "1" = "Control",
+  "2" = "Lime",
+  "3" = "HB 50",
+  "4" = "EG 50",
+  "5" = "BD 50"
 )
+
+
+# 4. RESPONSE GROUPS ----------------------------------------------------------
 
 plot_groups <- list(
-  Decomposition_Rates = c("kf", "ki", "ks"),
-  Transfer_Coefficients = c("alpha_fi", "alpha_is"),
-  Pool_Mean_Ages = c("fPOM_age", "oPOM_age", "MAOM_age"),
-  System_Transit_Time = c(
-    "system_transit_time",
-    "system_transit_time_median",
-    "system_transit_time_q95"
+  
+  Soil_Chemistry = c(
+    "soil_pH", "soil_EC"
+  ),
+  
+  Aggregate_Stability = c(
+    "GMD_h2o", "D_h2o", "MWD_h2o",
+    "GMD_oxalate_over_h2o", "D_oxalate_over_h2o",
+    "MWD_oxalate_over_h2o"
+  ),
+  
+  Carbon_and_Radiocarbon = c(
+    "C_Bulk", "C_MAOM", "C_oPOM", "C_fPOM",
+    "d14C_2026_Bulk", "d14C_2026_MAOM",
+    "d14C_2026_oPOM", "d14C_2026_fPOM"
+  ),
+  
+  CEC = c(
+    "CEC_CEC", "CEC_Base_saturation", "CEC_H", "CEC_Ca",
+    "CEC_K", "CEC_Mg", "CEC_Na", "CEC_Al", "CEC_Fe", "CEC_Mn"
+  ),
+  
+  Tessier_Acetic = c(
+    "Tessier_Acetic_Ca_mg_g", "Tessier_Acetic_K_mg_g",
+    "Tessier_Acetic_Na_mg_g", "Tessier_Acetic_Mg_mg_g"
+  ),
+  
+  Tessier_H2O2 = c(
+    "Tessier_H2O2_Fe_mg_g", "Tessier_H2O2_Al_mg_g",
+    "Tessier_H2O2_Mn_mg_g", "Tessier_H2O2_Si_mg_g"
+  ),
+  
+  Tessier_Hydroxylamine = c(
+    "Tessier_Hydroxylamine_Fe_mg_g",
+    "Tessier_Hydroxylamine_Al_mg_g",
+    "Tessier_Hydroxylamine_Mn_mg_g",
+    "Tessier_Hydroxylamine_Si_mg_g"
+  ),
+  
+  FTIR = c(
+    "FTIR_delta_aromatic", "FTIR_delta_Carbonate_bend",
+    "FTIR_delta_carbonate_stretch", "FTIR_delta_carbonyl",
+    "FTIR_delta_Aliphatic_total", "FTIR_delta_COO_total",
+    "FTIR_delta_polysaccharide", "FTIR_delta_poorly_crystalline",
+    "FTIR_delta_Silicate", "FTIR_delta_total_area"
+  ),
+  
+  Oxalate_DCB_Ratios = c(
+    "Fe_ox_over_DCB", "Al_ox_over_DCB", "Mn_ox_over_DCB",
+    "Si_ox_over_DCB", "Fe_ox_over_Si_ox", "Al_ox_over_Si_ox"
   )
 )
 
-figure_1_left <- plot_groups$Decomposition_Rates
-figure_1_right <- plot_groups$Transfer_Coefficients
-figure_2_left <- plot_groups$Pool_Mean_Ages
-figure_2_right <- plot_groups$System_Transit_Time
+
+# 5. COMPOSITE FIGURE DEFINITIONS ---------------------------------------------
+
+# Final Figure 1: soil pH and exchangeable cations.
+fig1_composite_responses <- c(
+  "soil_pH",
+  "CEC_Ca",
+  "CEC_K",
+  "CEC_Mg",
+  "CEC_Na",
+  "CEC_Al"
+)
+
+# Final Figure 2: Tessier acetic acid and hydroxylamine fractions.
+fig2_composite_responses <- c(
+  "Tessier_Acetic_Ca_mg_g",
+  "Tessier_Acetic_K_mg_g",
+  "Tessier_Acetic_Na_mg_g",
+  "Tessier_Acetic_Mg_mg_g",
+  "Tessier_Hydroxylamine_Fe_mg_g",
+  "Tessier_Hydroxylamine_Al_mg_g",
+  "Tessier_Hydroxylamine_Mn_mg_g",
+  "Tessier_Hydroxylamine_Si_mg_g"
+)
+
+# Final Figure 3: selected oxalate/DCB ratios.
+fig3_composite_responses <- c(
+  "Si_ox_over_DCB",
+  "Fe_ox_over_Si_ox",
+  "Al_ox_over_Si_ox"
+)
 
 
-# Match the revised geochemistry posterior-density styling.
+# 6. LABEL HELPERS ------------------------------------------------------------
 
-density_alpha <- 0.20
-density_linewidth <- 0.85
-
-common_theme <- theme_bw(base_size = 18) +
-  theme(
-    plot.title = element_text(
-      face = "bold", size = 20, colour = "black"
-    ),
-    plot.subtitle = element_text(size = 15, colour = "black"),
-    axis.title.x = element_text(size = 17, colour = "black"),
-    axis.title.y = element_text(size = 17, colour = "black"),
-    axis.text.x = element_text(size = 14, colour = "black"),
-    axis.text.y = element_text(size = 14, colour = "black"),
-    strip.text = element_text(
-      face = "bold", size = 15, colour = "black"
-    ),
-    strip.background = element_rect(
-      fill = "grey92", colour = "grey40", linewidth = 0.5
-    ),
-    legend.title = element_text(size = 15, face = "bold"),
-    legend.text = element_text(size = 14),
-    legend.position = "bottom",
-    legend.key.width = grid::unit(1.1, "cm"),
-    panel.grid.minor = element_blank(),
-    panel.grid.major = element_line(
-      colour = "grey88", linewidth = 0.35
-    ),
-    panel.spacing = grid::unit(1.0, "lines"),
-    plot.background = element_rect(fill = "white", colour = NA),
-    plot.margin = margin(9, 10, 9, 10)
+display_group <- function(x) {
+  recode(
+    x,
+    Soil_Chemistry = "Soil chemistry",
+    Aggregate_Stability = "Aggregate stability",
+    Carbon_and_Radiocarbon = "Carbon and radiocarbon",
+    CEC = "Cation exchange capacity",
+    Tessier_Acetic = "Tessier: acetic acid fraction",
+    Tessier_H2O2 = "Tessier: H2O2 fraction",
+    Tessier_Hydroxylamine = "Tessier: hydroxylamine fraction",
+    Oxalate_DCB_Ratios = "Oxalate and DCB ratios",
+    fig1_composite = "Soil pH and exchangeable cations",
+    fig2_composite = "Tessier fractions",
+    fig3_composite = "Selected oxalate and DCB ratios",
+    .default = str_replace_all(x, "_", " ")
   )
+}
 
 
-# -----------------------------------------------------------------------------
-# 3. Prepare posterior draws in long format
-# -----------------------------------------------------------------------------
+display_response <- function(x) {
+  
+  x <- as.character(x)
+  
+  labels <- c(
+    soil_pH = "Soil pH",
+    soil_EC = "Electrical conductivity",
+    
+    GMD_h2o = "GMD (H2O)",
+    D_h2o = "D (H2O)",
+    MWD_h2o = "MWD (H2O)",
+    GMD_oxalate_over_h2o = "GMD (oxalate / H2O)",
+    D_oxalate_over_h2o = "D (oxalate / H2O)",
+    MWD_oxalate_over_h2o = "MWD (oxalate / H2O)",
+    
+    C_Bulk = "Bulk soil C",
+    C_MAOM = "MAOM-C",
+    C_oPOM = "oPOM-C",
+    C_fPOM = "fPOM-C",
+    
+    CEC_CEC = "CEC",
+    CEC_Base_saturation = "Base saturation",
+    CEC_H = "Exchangeable H",
+    CEC_Ca = "Exchangeable Ca",
+    CEC_K = "Exchangeable K",
+    CEC_Mg = "Exchangeable Mg",
+    CEC_Na = "Exchangeable Na",
+    CEC_Al = "Exchangeable Al",
+    CEC_Fe = "Exchangeable Fe",
+    CEC_Mn = "Exchangeable Mn",
+    
+    Tessier_Acetic_Ca_mg_g = "Tessier Acetic Ca (mg/g)",
+    Tessier_Acetic_K_mg_g = "Tessier Acetic K (mg/g)",
+    Tessier_Acetic_Na_mg_g = "Tessier Acetic Na (mg/g)",
+    Tessier_Acetic_Mg_mg_g = "Tessier Acetic Mg (mg/g)",
+    
+    Tessier_Hydroxylamine_Fe_mg_g = "Tessier Hydroxylamine Fe (mg/g)",
+    Tessier_Hydroxylamine_Al_mg_g = "Tessier Hydroxylamine Al (mg/g)",
+    Tessier_Hydroxylamine_Mn_mg_g = "Tessier Hydroxylamine Mn (mg/g)",
+    Tessier_Hydroxylamine_Si_mg_g = "Tessier Hydroxylamine Si (mg/g)",
+    
+    Si_ox_over_DCB = "Si ox / DCB",
+    Fe_ox_over_Si_ox = "Fe ox / Si ox",
+    Al_ox_over_Si_ox = "Al ox / Si ox",
+    Fe_ox_over_DCB = "Fe ox / DCB",
+    Al_ox_over_DCB = "Al ox / DCB",
+    Mn_ox_over_DCB = "Mn ox / DCB",
+    
+    FTIR_delta_aromatic = "Aromatic C",
+    FTIR_delta_Carbonate_bend = "Carbonate bend",
+    FTIR_delta_carbonate_stretch = "Carbonate stretch",
+    FTIR_delta_carbonyl = "Carbonyl",
+    FTIR_delta_Aliphatic_total = "Aliphatic groups",
+    FTIR_delta_COO_total = "COO groups",
+    FTIR_delta_polysaccharide = "Polysaccharides",
+    FTIR_delta_poorly_crystalline = "Poorly crystalline minerals",
+    FTIR_delta_Silicate = "Silicate",
+    FTIR_delta_total_area = "Total spectral area"
+  )
+  
+  out <- unname(labels[x])
+  out[is.na(out)] <- str_replace_all(x[is.na(out)], "_", " ")
+  out
+}
 
-posterior_plot_data <- persistence_draws %>%
+
+# 7. RECONSTRUCT ORIGINAL MODEL DATA AND SCALING PARAMETERS -------------------
+
+# This section reproduces the original model-fitting preprocessing.
+#
+# Original data:
+#   outputs/integrated_geochemistry_for_bayesian.csv
+#
+# Original treatment mapping:
+#   Control          -> Control
+#   names beginning Lime -> Lime
+#   Huhnerberg_50    -> HB 50
+#   Eifelgold_50     -> EG 50
+#   Bolsdorfer_50    -> BD 50
+#
+# For each response, the original model used complete cases for that response
+# and Treatment_PCA, then calculated the mean and SD across those observations.
+
+integrated <- readr::read_csv(
+  data_file,
+  na = c("", "NA", "#VALUE!"),
+  show_col_types = FALSE
+)
+
+if (!"Treatment" %in% names(integrated)) {
+  stop("The original dataset does not contain a 'Treatment' column.")
+}
+
+integrated <- integrated |>
   mutate(
-    Treatment = as.character(Treatment),
-    Treatment = factor(Treatment, levels = treatment_order)
-  ) %>%
-  pivot_longer(
-    cols = all_of(unname(unlist(plot_groups))),
-    names_to = "Response",
-    values_to = "Value"
-  ) %>%
-  filter(
-    !is.na(Treatment),
-    is.finite(Value)
-  ) %>%
+    Treatment_PCA = case_when(
+      Treatment == "Control" ~ "Control",
+      str_detect(Treatment, "^Lime") ~ "Lime",
+      Treatment == "Huhnerberg_50" ~ "HB 50",
+      Treatment == "Eifelgold_50" ~ "EG 50",
+      Treatment == "Bolsdorfer_50" ~ "BD 50",
+      TRUE ~ NA_character_
+    )
+  ) |>
+  filter(!is.na(Treatment_PCA)) |>
   mutate(
-    Response = factor(
-      Response,
-      levels = names(outcome_labels),
-      labels = unname(outcome_labels[names(outcome_labels)])
+    Treatment_PCA = factor(
+      Treatment_PCA,
+      levels = treatment_levels
     )
   )
 
+# Calculate response-specific means and SDs using the exact complete-case
+# observations used for each original model.
+calculate_response_scaling <- function(response_name) {
+  
+  if (!response_name %in% names(integrated)) {
+    return(NULL)
+  }
+  
+  model_data <- integrated |>
+    dplyr::select(Treatment_PCA, all_of(response_name)) |>
+    rename(response = all_of(response_name)) |>
+    drop_na(response, Treatment_PCA)
+  
+  # Ensure the response is numeric.
+  model_data$response <- as.numeric(model_data$response)
+  
+  model_data <- model_data |>
+    filter(is.finite(response))
+  
+  if (!nrow(model_data)) {
+    return(NULL)
+  }
+  
+  treatment_counts <- model_data |>
+    count(Treatment_PCA, .drop = FALSE)
+  
+  if (any(treatment_counts$n < 2)) {
+    warning(
+      "Response ", response_name,
+      " has fewer than two observations in at least one treatment. ",
+      "Check against the original model-fitting dataset."
+    )
+  }
+  
+  if (any(treatment_counts$n == 0)) {
+    warning(
+      "Response ", response_name,
+      " is missing at least one treatment group."
+    )
+  }
+  
+  response_mean <- mean(model_data$response)
+  response_sd <- sd(model_data$response)
+  
+  if (!is.finite(response_sd) || response_sd <= 0) {
+    warning("Invalid response SD for: ", response_name)
+    return(NULL)
+  }
+  
+  tibble(
+    Response = response_name,
+    response_mean = response_mean,
+    response_sd = response_sd,
+    n_observations = nrow(model_data),
+    n_Control = sum(model_data$Treatment_PCA == "Control"),
+    n_Lime = sum(model_data$Treatment_PCA == "Lime"),
+    n_HB50 = sum(model_data$Treatment_PCA == "HB 50"),
+    n_EG50 = sum(model_data$Treatment_PCA == "EG 50"),
+    n_BD50 = sum(model_data$Treatment_PCA == "BD 50")
+  )
+}
 
-# Check that all treatments are represented for each response.
 
-treatment_coverage <- posterior_plot_data %>%
-  distinct(Response, Treatment) %>%
+# Read the existing posterior means file to identify all model responses.
+posterior_means <- readr::read_csv(
+  means_file,
+  show_col_types = FALSE
+)
+
+required_means_columns <- c(
+  "Response", "Treatment", "Mean_standardized", "Mean_original"
+)
+
+if (!all(required_means_columns %in% names(posterior_means))) {
+  stop(
+    "Posterior means CSV must contain: ",
+    paste(required_means_columns, collapse = ", "),
+    "."
+  )
+}
+
+posterior_means <- posterior_means |>
+  mutate(
+    Response = as.character(Response),
+    Treatment = as.character(Treatment)
+  )
+
+responses_in_means <- unique(posterior_means$Response)
+
+response_scaling <- purrr::map(
+  responses_in_means,
+  calculate_response_scaling
+) |>
+  purrr::compact() |>
+  bind_rows()
+
+if (!nrow(response_scaling)) {
+  stop("Could not calculate response-specific scaling parameters.")
+}
+
+# Save the reconstructed scaling parameters for transparency.
+readr::write_csv(
+  response_scaling,
+  file.path(plots_dir, "Response_scaling_parameters_reconstructed.csv")
+)
+
+cat("\nReconstructed response scaling parameters:\n")
+print(response_scaling)
+
+
+# 8. EXTRACT MU DRAWS FROM SAVED CMDSTAN RDS AND PH CSV CHAINS ---------------
+
+draws_to_long_mu <- function(draws_df, response_name) {
+  
+  mu_columns <- paste0("mu[", 1:5, "]")
+  
+  absent <- setdiff(mu_columns, names(draws_df))
+  
+  if (length(absent)) {
+    stop(
+      "Missing parameters: ",
+      paste(absent, collapse = ", ")
+    )
+  }
+  
+  draws_df <- as.data.frame(draws_df)
+  
+  if (!".chain" %in% names(draws_df)) {
+    draws_df$.chain <- NA_integer_
+  }
+  
+  if (!".iteration" %in% names(draws_df)) {
+    draws_df$.iteration <- seq_len(nrow(draws_df))
+  }
+  
+  if (!".draw" %in% names(draws_df)) {
+    draws_df$.draw <- seq_len(nrow(draws_df))
+  }
+  
+  draws_df |>
+    as_tibble() |>
+    dplyr::select(
+      any_of(c(".chain", ".iteration", ".draw")),
+      all_of(mu_columns)
+    ) |>
+    pivot_longer(
+      cols = all_of(mu_columns),
+      names_to = "Parameter",
+      values_to = "Value_standardized"
+    ) |>
+    mutate(
+      Parameter_index = str_extract(Parameter, "[0-9]+"),
+      Treatment = unname(mu_treatment_map[Parameter_index]),
+      Response = response_name
+    ) |>
+    dplyr::select(
+      Response, .chain, .iteration, .draw,
+      Treatment, Value_standardized
+    ) |>
+    filter(
+      !is.na(Treatment),
+      is.finite(Value_standardized)
+    )
+}
+
+
+all_rds_files <- list.files(
+  model_dir,
+  pattern = "\\.rds$",
+  full.names = TRUE,
+  ignore.case = TRUE
+)
+
+model_files <- all_rds_files[
+  grepl(
+    "_Bayesian_treatment_model\\.rds$",
+    basename(all_rds_files),
+    ignore.case = TRUE
+  )
+]
+
+# Include any separately named pH RDS file.
+pH_alias_files <- all_rds_files[
+  grepl(
+    "(^|[_-])pH([_-]|\\.)",
+    basename(all_rds_files),
+    ignore.case = TRUE
+  )
+]
+
+model_files <- unique(c(model_files, pH_alias_files))
+
+
+response_from_filename <- function(path) {
+  
+  file_name <- basename(path)
+  
+  response <- sub(
+    "_Bayesian_treatment_model\\.rds$",
+    "",
+    file_name,
+    ignore.case = TRUE
+  )
+  
+  if (
+    grepl("(^|[_-])pH([_-]|$)", response, ignore.case = TRUE) ||
+    identical(tolower(response), "ph")
+  ) {
+    return("soil_pH")
+  }
+  
+  response
+}
+
+
+extract_one_rds <- function(model_file) {
+  
+  response_name <- response_from_filename(model_file)
+  
+  message("Extracting RDS: ", response_name)
+  
+  tryCatch({
+    
+    fit <- readRDS(model_file)
+    
+    draws <- posterior::as_draws_df(
+      fit$draws(
+        variables = paste0("mu[", 1:5, "]")
+      )
+    ) |>
+      as.data.frame()
+    
+    draws_to_long_mu(draws, response_name)
+    
+  }, error = function(e) {
+    
+    warning(
+      "Skipping ", response_name,
+      " (", basename(model_file), "): ",
+      conditionMessage(e)
+    )
+    
+    NULL
+  })
+}
+
+
+extract_ph_csv_chains <- function(search_dirs) {
+  
+  expected_files <- paste0(
+    "soil_pH_chain-", 1:4, ".csv"
+  )
+  
+  found_files <- character(0)
+  
+  for (d in search_dirs) {
+    
+    if (!dir.exists(d)) next
+    
+    candidates <- file.path(d, expected_files)
+    
+    if (all(file.exists(candidates))) {
+      found_files <- candidates
+      break
+    }
+    
+    rec <- list.files(
+      d,
+      pattern = "^soil_pH_chain-[1-4]\\.csv$",
+      full.names = TRUE,
+      recursive = TRUE,
+      ignore.case = TRUE
+    )
+    
+    if (length(rec) >= 4) {
+      found_files <- sort(rec)[seq_len(4)]
+      break
+    }
+  }
+  
+  if (length(found_files) != 4) {
+    warning(
+      "Could not find all four soil_pH_chain-[1-4].csv files in: ",
+      paste(search_dirs, collapse = ", ")
+    )
+    return(NULL)
+  }
+  
+  message(
+    "Extracting soil_pH from 4 CmdStan chain CSVs:\n  ",
+    paste(basename(found_files), collapse = ", ")
+  )
+  
+  tryCatch({
+    
+    cmdstan_fit <- cmdstanr::as_cmdstan_fit(found_files)
+    
+    draws <- posterior::as_draws_df(
+      cmdstan_fit$draws(
+        variables = paste0("mu[", 1:5, "]")
+      )
+    ) |>
+      as.data.frame()
+    
+    draws_to_long_mu(draws, "soil_pH")
+    
+  }, error = function(e_cmdstan) {
+    
+    tryCatch({
+      
+      chain_list <- lapply(
+        seq_along(found_files),
+        function(i) {
+          
+          df <- readr::read_csv(
+            found_files[i],
+            comment = "#",
+            show_col_types = FALSE
+          )
+          
+          mu_cols <- intersect(
+            paste0("mu[", 1:5, "]"),
+            names(df)
+          )
+          
+          if (!length(mu_cols)) {
+            stop(
+              "No mu[1:5] columns found in ",
+              found_files[i]
+            )
+          }
+          
+          df |>
+            mutate(
+              .chain = i,
+              .iteration = seq_len(n())
+            ) |>
+            dplyr::select(
+              .chain, .iteration, all_of(mu_cols)
+            )
+        }
+      )
+      
+      combined <- bind_rows(chain_list) |>
+        mutate(.draw = seq_len(n()))
+      
+      draws_to_long_mu(combined, "soil_pH")
+      
+    }, error = function(e_csv) {
+      
+      warning(
+        "Failed to read soil_pH chain CSVs: ",
+        conditionMessage(e_csv)
+      )
+      
+      NULL
+    })
+  })
+}
+
+
+rds_draw_list <- purrr::map(
+  model_files,
+  extract_one_rds
+) |>
+  purrr::compact()
+
+
+ph_csv_draws <- extract_ph_csv_chains(
+  c(model_dir, model_output_dir, project_dir)
+)
+
+
+has_rds_ph <- any(vapply(
+  rds_draw_list,
+  function(df) {
+    is.data.frame(df) && "soil_pH" %in% df$Response
+  },
+  logical(1)
+))
+
+
+draw_list <- rds_draw_list
+
+if (!has_rds_ph && !is.null(ph_csv_draws)) {
+  draw_list <- c(
+    list(ph_csv_draws),
+    draw_list
+  )
+}
+
+if (!length(draw_list)) {
+  stop(
+    "No posterior draws could be extracted from model RDS ",
+    "or pH CSV files."
+  )
+}
+
+
+posterior_treatment_draws_standardized <- bind_rows(
+  draw_list
+) |>
+  mutate(
+    Treatment = factor(
+      Treatment,
+      levels = treatment_levels
+    ),
+    Response = as.character(Response)
+  )
+
+
+if (!nrow(posterior_treatment_draws_standardized)) {
+  stop("Extracted posterior draw table is empty.")
+}
+
+
+# Check that each response has all five treatment groups.
+treatment_check <- posterior_treatment_draws_standardized |>
+  distinct(Response, Treatment) |>
   count(Response, name = "n_treatments")
 
-incomplete <- treatment_coverage %>%
+incomplete <- treatment_check |>
   filter(n_treatments != 5)
 
 if (nrow(incomplete)) {
   warning(
-    "Some responses do not contain all five treatments: ",
-    paste(as.character(incomplete$Response), collapse = ", ")
+    "These responses do not have all five treatments: ",
+    paste(incomplete$Response, collapse = ", ")
   )
 }
 
 
-# -----------------------------------------------------------------------------
-# 4. Treatment medians and independent-posterior comparison probabilities
-# -----------------------------------------------------------------------------
+# 9. BACK-TRANSFORM POSTERIOR DRAWS TO ORIGINAL UNITS -------------------------
 
-posterior_medians <- posterior_plot_data %>%
-  group_by(Response, Treatment) %>%
-  summarise(
-    n_draws = n(),
-    posterior_median = median(Value),
-    posterior_mean = mean(Value),
-    lower_95 = quantile(Value, 0.025),
-    upper_95 = quantile(Value, 0.975),
-    .groups = "drop"
+# Original model transformation:
+#
+#   response_z = (response - response_mean) / response_sd
+#
+# Therefore:
+#
+#   response_original = (response_z * response_sd) + response_mean
+#
+# The same response-specific mean and SD are applied to every treatment draw
+# for a given response.
+
+posterior_treatment_draws <- posterior_treatment_draws_standardized |>
+  left_join(
+    response_scaling |>
+      dplyr::select(
+        Response,
+        response_mean,
+        response_sd
+      ),
+    by = "Response"
+  ) |>
+  mutate(
+    Value = (
+      Value_standardized * response_sd
+    ) + response_mean
+  ) |>
+  filter(
+    is.finite(Value),
+    is.finite(Value_standardized)
   )
 
-n_probability_draws <- 100000L
 
-get_values <- function(response_label, treatment_label) {
-  posterior_plot_data %>%
-    filter(
-      as.character(Response) == response_label,
-      as.character(Treatment) == treatment_label
-    ) %>%
-    pull(Value) %>%
-    .[is.finite(.)]
-}
-
-response_keys <- names(outcome_labels)
-
-probability_results <- purrr::map_dfr(
-  response_keys,
-  function(response_key) {
-    
-    response_label <- unname(outcome_labels[[response_key]])
-    control_values <- get_values(response_label, "Control")
-    
-    if (length(control_values) < 2L) {
-      stop("Insufficient Control draws for ", response_key)
-    }
-    
-    purrr::map_dfr(
-      setdiff(treatment_order, "Control"),
-      function(trt) {
-        
-        treatment_values <- get_values(response_label, trt)
-        
-        if (length(treatment_values) < 2L) {
-          stop(
-            "Insufficient posterior draws for ",
-            response_key, " / ", trt
-          )
-        }
-        
-        # The treatment-specific models were fitted independently.
-        # Therefore, draw independently from each posterior; do not pair
-        # by row or MCMC iteration.
-        
-        control_sample <- sample(
-          control_values,
-          n_probability_draws,
-          replace = TRUE
-        )
-        
-        treatment_sample <- sample(
-          treatment_values,
-          n_probability_draws,
-          replace = TRUE
-        )
-        
-        p_greater <- mean(treatment_sample > control_sample)
-        p_lower <- mean(treatment_sample < control_sample)
-        
-        p_b <- 1 - max(p_greater, p_lower)
-        
-        tibble(
-          Response = response_key,
-          Treatment = trt,
-          Comparison = paste(treatment_display[[trt]], "vs Control"),
-          P_Treatment_greater_than_Control = p_greater,
-          P_Treatment_lower_than_Control = p_lower,
-          pB = p_b,
-          n_independent_posterior_comparisons = n_probability_draws
-        )
-      }
-    )
-  }
+# Check that all extracted models have corresponding scaling parameters.
+missing_scaling <- setdiff(
+  unique(posterior_treatment_draws_standardized$Response),
+  unique(response_scaling$Response)
 )
 
+if (length(missing_scaling)) {
+  warning(
+    "No scaling parameters could be reconstructed for: ",
+    paste(missing_scaling, collapse = ", "),
+    ". These responses cannot be plotted on their original scale."
+  )
+}
 
-# Export posterior summaries using the original response variable names.
+if (!nrow(posterior_treatment_draws)) {
+  stop("No posterior draws remain after back-transformation.")
+}
 
-posterior_medians_export <- posterior_medians %>%
+
+# 10. VALIDATE AGAINST EXISTING ORIGINAL-SCALE POSTERIOR MEANS ---------------
+
+extracted_means <- posterior_treatment_draws |>
+  group_by(Response, Treatment) |>
+  summarise(
+    Extracted_mean_original = mean(Value),
+    .groups = "drop"
+  ) |>
   mutate(
-    Response = names(outcome_labels)[
-      match(as.character(Response), unname(outcome_labels))
-    ],
     Treatment = as.character(Treatment)
   )
 
-probability_results <- probability_results %>%
+
+validation <- extracted_means |>
   left_join(
-    posterior_medians_export %>%
+    posterior_means |>
       dplyr::select(
-        Response, Treatment, posterior_median, lower_95, upper_95
+        Response,
+        Treatment,
+        Mean_standardized,
+        Mean_original
       ),
     by = c("Response", "Treatment")
+  ) |>
+  mutate(
+    Difference_original =
+      Extracted_mean_original - Mean_original
   )
 
-readr::write_csv(
-  posterior_medians_export,
-  file.path(plots_dir, "SoilR_posterior_treatment_summaries.csv")
-)
 
 readr::write_csv(
-  probability_results,
-  file.path(plots_dir, "SoilR_treatment_vs_Control_probabilities_pB.csv")
+  validation,
+  file.path(
+    plots_dir,
+    "Posterior_draw_extraction_validation_original_scale.csv"
+  )
 )
 
 
-# -----------------------------------------------------------------------------
-# 5. Density panel function
-# -----------------------------------------------------------------------------
+cat("\nOriginal-scale extraction validation:\n")
+print(
+  validation |>
+    filter(Response %in% c("soil_pH", "CEC_Ca"))
+)
 
-make_density_panel <- function(
+
+# This comparison should be very close to zero. Small differences can arise
+# from rounding in the saved posterior means CSV.
+if (
+  any(
+    abs(validation$Difference_original) > 0.03,
+    na.rm = TRUE
+  )
+) {
+  warning(
+    "Some extracted original-scale means differ from the saved ",
+    "Mean_original values by > 0.03. Inspect ",
+    "Posterior_draw_extraction_validation_original_scale.csv. ",
+    "Check that the original data and model preprocessing are identical."
+  )
+}
+
+
+# Also save the transformed posterior draws for reproducibility.
+readr::write_csv(
+  posterior_treatment_draws,
+  file.path(
+    plots_dir,
+    "Posterior_treatment_draws_original_scale.csv"
+  )
+)
+
+
+# Save the standardised draws separately for reference.
+readr::write_csv(
+  posterior_treatment_draws_standardized,
+  file.path(
+    plots_dir,
+    "Posterior_treatment_draws_standardized.csv"
+  )
+)
+
+
+# 11. COMMON PLOT THEME --------------------------------------------------------
+
+density_theme <- theme_bw(base_size = 19) +
+  theme(
+    strip.background = element_rect(
+      fill = "grey92",
+      colour = "grey35",
+      linewidth = 0.7
+    ),
+    strip.text = element_text(
+      face = "bold",
+      size = 16,
+      colour = "black"
+    ),
+    axis.title = element_text(
+      size = 17,
+      face = "bold",
+      colour = "black"
+    ),
+    axis.text = element_text(
+      size = 15,
+      colour = "black"
+    ),
+    plot.title = element_text(
+      face = "bold",
+      size = 21,
+      colour = "black"
+    ),
+    plot.subtitle = element_text(
+      size = 16,
+      colour = "black"
+    ),
+    legend.title = element_text(
+      size = 16,
+      face = "bold"
+    ),
+    legend.text = element_text(
+      size = 15
+    ),
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    panel.spacing = grid::unit(1.4, "lines"),
+    plot.margin = margin(12, 16, 12, 12)
+  )
+
+
+# 12. PAIRED POSTERIOR COMPARISON PROBABILITIES -------------------------------
+
+# Pair treatment and Control estimates from the same posterior draw.
+#
+# These probabilities are invariant to the back-transformation because the
+# same positive linear transformation is applied to all treatment means
+# within each response.
+#
+# The posterior medians below are reported on the original measurement scale.
+
+posterior_comparison_wide <- posterior_treatment_draws |>
+  mutate(
+    Treatment = as.character(Treatment)
+  ) |>
+  dplyr::select(
+    Response, .chain, .iteration, .draw,
+    Treatment, Value
+  ) |>
+  pivot_wider(
+    id_cols = c(
+      Response, .chain, .iteration, .draw
+    ),
+    names_from = Treatment,
+    values_from = Value
+  )
+
+
+needed_treatments <- c(
+  "Control",
+  contrast_levels
+)
+
+absent_treatments <- setdiff(
+  needed_treatments,
+  names(posterior_comparison_wide)
+)
+
+if (length(absent_treatments)) {
+  stop(
+    "Cannot calculate treatment probabilities; missing columns: ",
+    paste(absent_treatments, collapse = ", ")
+  )
+}
+
+
+posterior_comparison_draws <- posterior_comparison_wide |>
+  filter(is.finite(Control)) |>
+  pivot_longer(
+    cols = all_of(contrast_levels),
+    names_to = "Treatment",
+    values_to = "Treatment_value"
+  ) |>
+  filter(is.finite(Treatment_value)) |>
+  mutate(
+    Treatment = factor(
+      Treatment,
+      levels = contrast_levels
+    ),
+    treatment_higher = Treatment_value > Control,
+    treatment_lower = Treatment_value < Control
+  )
+
+
+posterior_medians <- posterior_treatment_draws |>
+  group_by(Response, Treatment) |>
+  summarise(
+    posterior_median = median(Value),
+    .groups = "drop"
+  ) |>
+  mutate(
+    Treatment = as.character(Treatment)
+  )
+
+
+readr::write_csv(
+  posterior_medians,
+  file.path(
+    plots_dir,
+    "Posterior_treatment_medians_original_scale.csv"
+  )
+)
+
+
+comparison_probabilities <- posterior_comparison_draws |>
+  group_by(Response, Treatment) |>
+  summarise(
+    n_paired_draws = n(),
+    probability_higher = mean(treatment_higher),
+    probability_lower = mean(treatment_lower),
+    bayesian_p = 1 - pmax(
+      probability_higher,
+      probability_lower
+    ),
+    .groups = "drop"
+  ) |>
+  mutate(
+    Treatment = as.character(Treatment)
+  ) |>
+  left_join(
+    posterior_medians,
+    by = c("Response", "Treatment")
+  ) |>
+  mutate(
+    comparison_label = paste0(
+      unname(treatment_display[Treatment]),
+      ": median = ",
+      signif(posterior_median, 3),
+      "; P(T > Control) = ",
+      scales::percent(
+        probability_higher,
+        accuracy = 0.1
+      ),
+      "; pB = ",
+      sprintf("%.3f", bayesian_p)
+    )
+  )
+
+
+readr::write_csv(
+  comparison_probabilities,
+  file.path(
+    plots_dir,
+    "Bayesian_treatment_comparison_probabilities.csv"
+  )
+)
+
+
+# 13. FUNCTION: POSTERIOR TREATMENT DISTRIBUTIONS ------------------------------
+
+make_treatment_density_plot <- function(
     data,
     responses,
-    panel_title,
-    show_legend = TRUE
+    group_name,
+    file_prefix = "Posterior_Treatment_Densities_",
+    title_prefix = "Posterior treatment distributions:"
 ) {
   
-  response_labels <- unname(outcome_labels[responses])
+  responses_available <- responses[
+    responses %in% unique(data$Response)
+  ]
   
-  plot_data <- data %>%
-    filter(as.character(Response) %in% response_labels) %>%
-    mutate(
-      Response = factor(
-        as.character(Response),
-        levels = response_labels
-      )
+  if (!length(responses_available)) {
+    message(
+      "No available models for group: ",
+      group_name
     )
-  
-  median_data <- posterior_medians %>%
-    filter(as.character(Response) %in% response_labels) %>%
-    mutate(
-      Response = factor(
-        as.character(Response),
-        levels = response_labels
-      )
-    )
-  
-  if (!nrow(plot_data)) {
-    stop("No posterior draws available for panel: ", panel_title)
+    return(NULL)
   }
   
   
-  # Put each treatment's Bayesian pB value directly above its own density.
-  # Control is the reference and therefore has no treatment-vs-Control pB.
-  
-  label_data <- probability_results %>%
-    filter(Response %in% responses) %>%
+  plot_data <- data |>
+    filter(Response %in% responses_available) |>
     mutate(
       Response = factor(
-        unname(outcome_labels[as.character(Response)]),
-        levels = response_labels
+        Response,
+        levels = responses_available,
+        labels = display_response(responses_available)
       ),
       Treatment = factor(
         Treatment,
-        levels = setdiff(treatment_order, "Control")
-      ),
-      p_label = paste0("p = ", sprintf("%.2f", pB))
-    ) %>%
-    left_join(
-      plot_data %>%
-        group_by(Response, Treatment) %>%
-        summarise(
-          label_x = median(Value, na.rm = TRUE),
-          .groups = "drop"
-        ),
-      by = c("Response", "Treatment")
-    ) %>%
-    group_by(Response) %>%
+        levels = treatment_levels
+      )
+    )
+  
+  
+  median_data <- plot_data |>
+    group_by(Response, Treatment) |>
+    summarise(
+      posterior_median = median(Value),
+      .groups = "drop"
+    )
+  
+  
+  # Calculate the maximum density in each panel to position pB labels
+  # consistently above the posterior distributions.
+  density_max_data <- plot_data |>
+    group_by(Response, Treatment) |>
+    summarise(
+      density_max = if (n() > 1) {
+        max(stats::density(Value)$y)
+      } else {
+        NA_real_
+      },
+      .groups = "drop"
+    ) |>
+    group_by(Response) |>
+    summarise(
+      panel_density_max = max(density_max, na.rm = TRUE),
+      .groups = "drop"
+    )
+  
+  
+  # Add treatment-versus-Control Bayesian p-values.
+  # Control is the reference and therefore has no pB label.
+  probability_data <- comparison_probabilities |>
+    filter(Response %in% responses_available) |>
     mutate(
-      panel_density_max = max(
-        vapply(
-          split(
-            plot_data$Value[
-              as.character(plot_data$Response) ==
-                as.character(first(Response))
-            ],
-            as.character(
-              plot_data$Treatment[
-                as.character(plot_data$Response) ==
-                  as.character(first(Response))
-              ]
-            )
-          ),
-          function(x) {
-            x <- x[is.finite(x)]
-            
-            if (length(x) < 2) {
-              return(0)
-            }
-            
-            max(stats::density(x)$y)
-          },
-          numeric(1)
-        ),
-        na.rm = TRUE
+      Response = factor(
+        Response,
+        levels = responses_available,
+        labels = display_response(responses_available)
       ),
-      treatment_rank = match(
-        as.character(Treatment),
-        setdiff(treatment_order, "Control")
+      Treatment = factor(
+        Treatment,
+        levels = contrast_levels
       ),
-      label_y = panel_density_max *
-        (1.08 + 0.12 * (treatment_rank - 1))
-    ) %>%
-    ungroup()
+      p_label = paste0(
+        "pB = ",
+        sprintf("%.2f", bayesian_p)
+      )
+    ) |>
+    left_join(
+      median_data |>
+        rename(label_x = posterior_median),
+      by = c("Response", "Treatment")
+    ) |>
+    left_join(
+      density_max_data,
+      by = "Response"
+    ) |>
+    mutate(
+      treatment_rank = as.integer(Treatment),
+      label_y = panel_density_max * (
+        1.08 + 0.12 * (treatment_rank - 1)
+      )
+    )
   
   
-  # Density distributions, dotted posterior medians and pB labels.
-  
-  ggplot(
+  p <- ggplot(
     plot_data,
     aes(
       x = Value,
-      fill = Treatment,
-      colour = Treatment
+      colour = Treatment,
+      fill = Treatment
     )
   ) +
     
     geom_density(
-      alpha = density_alpha,
-      linewidth = density_linewidth,
-      adjust = 1,
-      na.rm = TRUE
+      alpha = 0.20,
+      linewidth = 1.05,
+      adjust = 1
     ) +
-    
-    # Vertical dotted lines indicate posterior medians.
     
     geom_vline(
       data = median_data,
@@ -468,15 +1221,14 @@ make_density_panel <- function(
         xintercept = posterior_median,
         colour = Treatment
       ),
-      linewidth = 0.55,
-      linetype = "dotted",
+      inherit.aes = FALSE,
+      linetype = "dashed",
+      linewidth = 0.75,
       show.legend = FALSE
     ) +
     
-    # Bayesian pB labels displayed directly on the density plots.
-    
     geom_text(
-      data = label_data,
+      data = probability_data,
       aes(
         x = label_x,
         y = label_y,
@@ -485,239 +1237,249 @@ make_density_panel <- function(
       ),
       inherit.aes = FALSE,
       fontface = "bold",
-      size = 5.4,
+      size = 5.0,
       vjust = 0,
       show.legend = FALSE
     ) +
     
     facet_wrap(
-      ~ Response,
+      ~Response,
       scales = "free",
-      ncol = 1
-    ) +
-    
-    scale_fill_manual(
-      values = treatment_colours,
-      breaks = treatment_order,
-      labels = treatment_display[treatment_order],
-      drop = FALSE,
-      name = "Treatment"
+      ncol = 2
     ) +
     
     scale_colour_manual(
       values = treatment_colours,
-      breaks = treatment_order,
-      labels = treatment_display[treatment_order],
-      drop = FALSE,
-      name = "Treatment"
+      breaks = treatment_levels,
+      labels = treatment_display[treatment_levels],
+      drop = FALSE
+    ) +
+    
+    scale_fill_manual(
+      values = treatment_colours,
+      breaks = treatment_levels,
+      labels = treatment_display[treatment_levels],
+      drop = FALSE
     ) +
     
     labs(
-      title = panel_title,
-      x = "Posterior value",
-      y = "Posterior density"
+      title = paste(
+        title_prefix,
+        display_group(group_name)
+      ),
+      subtitle = NULL,
+      x = "Posterior treatment estimate (original measurement scale)",
+      y = "Posterior density",
+      colour = "Treatment",
+      fill = "Treatment"
     ) +
     
-    common_theme +
-    
-    # Retain the original 0.15 upper expansion.
+    density_theme +
     
     scale_y_continuous(
-      expand = expansion(mult = c(0.05, 0.15))
-    ) +
-    
-    theme(
-      plot.title = element_text(size = 18, face = "bold"),
-      axis.title = element_text(size = 15),
-      axis.text = element_text(size = 12.5),
-      strip.text = element_text(size = 13.5),
-      legend.position = if (show_legend) "bottom" else "none"
-    )
-}
-
-
-# -----------------------------------------------------------------------------
-# 6. Composite figure helper
-# -----------------------------------------------------------------------------
-
-save_two_panel_figure <- function(
-    panel_a,
-    panel_b,
-    figure_title,
-    filename,
-    width,
-    height
-) {
-  
-  combined <- (panel_a | panel_b) +
-    plot_layout(
-      ncol = 2,
-      widths = c(1.15, 1),
-      guides = "collect"
-    ) +
-    plot_annotation(
-      title = figure_title,
-      tag_levels = "A",
-      theme = theme(
-        plot.title = element_text(
-          face = "bold", size = 21, colour = "black"
-        ),
-        plot.tag = element_text(
-          face = "bold", size = 17, colour = "black"
-        )
+      expand = expansion(
+        mult = c(0.05, 0.25)
       )
-    ) &
-    theme(legend.position = "bottom")
+    )
+  
+  
+  plot_height <- max(
+    6.5,
+    ceiling(length(responses_available) / 2) * 4.1
+  )
+  
+  file_base <- file.path(
+    plots_dir,
+    paste0(file_prefix, group_name)
+  )
+  
   
   ggsave(
-    file.path(plots_dir, paste0(filename, ".png")),
-    combined,
-    width = width,
-    height = height,
-    dpi = 400,
-    bg = "white"
+    paste0(file_base, ".png"),
+    p,
+    width = 15,
+    height = plot_height,
+    dpi = 320,
+    bg = "white",
+    limitsize = FALSE
   )
   
   ggsave(
-    file.path(plots_dir, paste0(filename, ".pdf")),
-    combined,
-    width = width,
-    height = height,
-    bg = "white"
+    paste0(file_base, ".pdf"),
+    p,
+    width = 15,
+    height = plot_height,
+    bg = "white",
+    limitsize = FALSE
   )
   
-  print(combined)
+  print(p)
   
-  combined
+  return(p)
 }
 
 
-# -----------------------------------------------------------------------------
-# 7. Figure 1: decomposition rates + transfer coefficients
-# -----------------------------------------------------------------------------
-
-p_decomposition <- make_density_panel(
-  posterior_plot_data,
-  figure_1_left,
-  "Decomposition rates"
-)
-
-p_transfer <- make_density_panel(
-  posterior_plot_data,
-  figure_1_right,
-  "Transfer coefficients"
-)
-
-figure_1_decomposition_transfer <- save_two_panel_figure(
-  p_decomposition,
-  p_transfer,
-  "SoilR posterior treatment distributions: decomposition and transfer",
-  "SoilR_fig1_decomposition_transfer",
-  width = 16,
-  height = 11
-)
-
-
-# -----------------------------------------------------------------------------
-# 8. Figure 2: pool mean ages + all three transit-time summaries
-# -----------------------------------------------------------------------------
-
-p_pool_ages <- make_density_panel(
-  posterior_plot_data,
-  figure_2_left,
-  "Mean carbon-pool ages"
-)
-
-p_transit_time <- make_density_panel(
-  posterior_plot_data,
-  figure_2_right,
-  "System transit time: mean, median and 95th percentile"
-)
-
-figure_2_ages_transit_time <- save_two_panel_figure(
-  p_pool_ages,
-  p_transit_time,
-  "SoilR posterior treatment distributions: pool ages and transit time",
-  "SoilR_fig2_ages_transit_time",
-  width = 16,
-  height = 13
-)
-
-
-# -----------------------------------------------------------------------------
-# 9. Also save individual grouped figures
-# -----------------------------------------------------------------------------
-
-grouped_plots <- list(
-  Decomposition_Rates = p_decomposition,
-  Transfer_Coefficients = p_transfer,
-  Pool_Mean_Ages = p_pool_ages,
-  System_Transit_Time = p_transit_time
-)
-
-for (nm in names(grouped_plots)) {
-  
-  p <- grouped_plots[[nm]]
-  
-  ggsave(
-    file.path(plots_dir, paste0("SoilR_", nm, ".png")),
-    p,
-    width = 9,
-    height = if (nm == "Transfer_Coefficients") 8 else 10,
-    dpi = 400,
-    bg = "white"
-  )
-  
-  ggsave(
-    file.path(plots_dir, paste0("SoilR_", nm, ".pdf")),
-    p,
-    width = 9,
-    height = if (nm == "Transfer_Coefficients") 8 else 10,
-    bg = "white"
-  )
-}
-
-
-# -----------------------------------------------------------------------------
-# 10. Report
-# -----------------------------------------------------------------------------
-
-cat("\nSoilR posterior distribution plots saved to:\n")
+# 14. GENERATE RESPONSE-GROUP FIGURES -----------------------------------------
 
 cat(
+  "\nCreating posterior treatment distribution plots ",
+  "on the original measurement scales...\n"
+)
+
+treatment_density_plots <- purrr::imap(
+  plot_groups,
+  ~ make_treatment_density_plot(
+    data = posterior_treatment_draws,
+    responses = .x,
+    group_name = .y
+  )
+)
+
+
+# 15. GENERATE FINAL COMPOSITE FIGURES ----------------------------------------
+
+cat("\nCreating final composite figures...\n")
+
+
+# Figure 1: soil pH and exchangeable cations.
+fig1_composite_treatment <- make_treatment_density_plot(
+  data = posterior_treatment_draws,
+  responses = fig1_composite_responses,
+  group_name = "fig1_composite",
+  file_prefix = "",
+  title_prefix = "Composite posterior treatments:"
+)
+
+
+# Figure 2: Tessier acetic acid and hydroxylamine fractions.
+fig2_composite_treatment <- make_treatment_density_plot(
+  data = posterior_treatment_draws,
+  responses = fig2_composite_responses,
+  group_name = "fig2_composite",
+  file_prefix = "",
+  title_prefix = "Composite posterior treatments:"
+)
+
+
+# Figure 3: selected oxalate/DCB ratios.
+fig3_composite_treatment <- make_treatment_density_plot(
+  data = posterior_treatment_draws,
+  responses = fig3_composite_responses,
+  group_name = "fig3_composite",
+  file_prefix = "",
+  title_prefix = "Composite posterior treatments:"
+)
+
+
+# 16. REPORT ------------------------------------------------------------------
+
+available_responses <- sort(
+  unique(posterior_treatment_draws$Response)
+)
+
+requested_responses <- sort(
+  unique(c(
+    unlist(plot_groups),
+    fig1_composite_responses,
+    fig2_composite_responses,
+    fig3_composite_responses
+  ))
+)
+
+missing_models <- setdiff(
+  requested_responses,
+  available_responses
+)
+
+
+if (!"soil_pH" %in% available_responses) {
+  warning(
+    "soil_pH is included in Figure 1, but no pH posterior draws ",
+    "were loaded from RDS or soil_pH_chain-[1-4].csv. ",
+    "Check model_dir, model_output_dir, and project_dir."
+  )
+}
+
+
+cat("\n============================================================\n")
+cat("POSTERIOR TREATMENT DISTRIBUTION PLOTTING COMPLETE\n")
+cat("============================================================\n")
+
+cat(
+  "Saved model responses extracted: ",
+  length(available_responses),
+  "\n"
+)
+
+cat(
+  "Requested responses: ",
+  length(requested_responses),
+  "\n"
+)
+
+if (length(missing_models)) {
+  cat(
+    "Responses without a matching saved model:\n",
+    paste(missing_models, collapse = ", "),
+    "\n"
+  )
+}
+
+cat(
+  "Response-group density figures created: ",
+  sum(!vapply(
+    treatment_density_plots,
+    is.null,
+    logical(1)
+  )),
+  "\n"
+)
+
+cat(
+  "Composite figures created:\n",
+  "  fig1_composite.png / .pdf\n",
+  "  fig2_composite.png / .pdf\n",
+  "  fig3_composite.png / .pdf\n"
+)
+
+cat(
+  "Comparison probabilities:\n",
+  "  Bayesian_treatment_comparison_probabilities.csv\n"
+)
+
+cat(
+  "Original-scale posterior draws:\n",
+  "  Posterior_treatment_draws_original_scale.csv\n"
+)
+
+cat(
+  "Extraction validation:\n",
+  "  Posterior_draw_extraction_validation_original_scale.csv\n"
+)
+
+cat(
+  "Scaling parameters:\n",
+  "  Response_scaling_parameters_reconstructed.csv\n"
+)
+
+cat(
+  "\nAll posterior density plots show original measurement scales.\n"
+)
+
+cat(
+  "No models were refitted.\n"
+)
+
+cat(
+  "\nOutput directory:\n",
   normalizePath(
     plots_dir,
     winslash = "/",
     mustWork = FALSE
   ),
-  "\n\n"
+  "\n"
 )
 
-cat("Transit-time outcomes included:\n")
-cat("  - Mean: system_transit_time\n")
-cat("  - Median: system_transit_time_median\n")
-cat("  - 95th percentile: system_transit_time_q95\n\n")
-
-cat("Treatment-versus-Control probability summaries:\n")
-
-print(
-  probability_results %>%
-    mutate(
-      across(
-        c(
-          P_Treatment_greater_than_Control,
-          P_Treatment_lower_than_Control,
-          pB
-        ),
-        ~ round(.x, 4)
-      )
-    ),
-  n = Inf
-)
-
-cat("\nNo MCMC refitting or SoilR persistence recalculation was performed.\n")
-
-cat(
-  "The probability comparisons use independent draws ",
-  "from separately fitted treatment posteriors.\n"
-)
+# =============================================================================
+# END OF SCRIPT
+# =============================================================================
